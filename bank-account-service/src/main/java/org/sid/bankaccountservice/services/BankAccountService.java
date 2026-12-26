@@ -1,16 +1,23 @@
 package org.sid.bankaccountservice.services;
 
+import org.sid.bankaccountservice.dtos.AccountStatementDataDTO;
 import org.sid.bankaccountservice.dtos.BankAccountRequestDTO;
 import org.sid.bankaccountservice.dtos.BankAccountResponseDTO;
 import org.sid.bankaccountservice.entities.BankAccount;
+import org.sid.bankaccountservice.entities.Operation;
 import org.sid.bankaccountservice.feign.CustomerRestClient;
 import org.sid.bankaccountservice.mappers.BankAccountMapper;
+import org.sid.bankaccountservice.mappers.OperationMapper;
 import org.sid.bankaccountservice.model.Customer;
 import org.sid.bankaccountservice.repositories.BankAccountRepository;
+import org.sid.bankaccountservice.repositories.OperationRepository;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
@@ -18,13 +25,43 @@ import java.util.UUID;
 @Service
 public class BankAccountService {
     private final BankAccountRepository bankAccountRepository;
+    private final OperationRepository operationRepository;
     private final BankAccountMapper bankAccountMapper;
+    private final OperationMapper operationMapper;
     private final CustomerRestClient customerRestClient;
 
-    public BankAccountService(BankAccountRepository bankAccountRepository, BankAccountMapper bankAccountMapper, CustomerRestClient customerRestClient) {
+    public BankAccountService(BankAccountRepository bankAccountRepository, OperationRepository operationRepository,
+                               BankAccountMapper bankAccountMapper, OperationMapper operationMapper,
+                               CustomerRestClient customerRestClient) {
         this.bankAccountRepository = bankAccountRepository;
+        this.operationRepository = operationRepository;
         this.bankAccountMapper = bankAccountMapper;
+        this.operationMapper = operationMapper;
         this.customerRestClient = customerRestClient;
+    }
+
+    //comptes ayant au moins une operation sur le mois demande, avec leurs operations du mois (pour statement-service)
+    public List<AccountStatementDataDTO> getStatementData(String month) {
+        YearMonth yearMonth = YearMonth.parse(month);
+        LocalDate firstDay = yearMonth.atDay(1);
+        LocalDate lastDay = yearMonth.atEndOfMonth();
+        Date start = Date.from(firstDay.atStartOfDay(ZoneId.systemDefault()).toInstant());
+        Date end = Date.from(lastDay.atTime(23, 59, 59, 999_000_000).atZone(ZoneId.systemDefault()).toInstant());
+        return bankAccountRepository.findAll().stream()
+                .map(account -> {
+                    List<Operation> operations = operationRepository.findByAccountIdAndOperationDateBetween(account.getId(), start, end);
+                    if (operations.isEmpty()) {
+                        return null;
+                    }
+                    return AccountStatementDataDTO.builder()
+                            .accountId(account.getId())
+                            .customerId(account.getCustomerId())
+                            .balance(account.getBalance())
+                            .operations(operations.stream().map(operationMapper::fromOperation).toList())
+                            .build();
+                })
+                .filter(dto -> dto != null)
+                .toList();
     }
 
     @McpTool(description = "Show all bank accounts")

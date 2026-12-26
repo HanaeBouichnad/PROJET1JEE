@@ -66,4 +66,11 @@ public class OperationService {
                 .map(operationMapper::fromOperation)
                 .toList();
     }
+
+    //operations posterieures a une date donnee (pour calculer le solde de cloture d'un releve)
+    public List<OperationResponseDTO> getOperationsAfter(String accountId, Date date) {
+        return operationRepository.findByAccountIdAndOperationDateAfter(accountId, date).stream()
+                .map(operationMapper::fromOperation)
+                .toList();
+    }
 }

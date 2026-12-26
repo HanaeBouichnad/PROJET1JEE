@@ -1,5 +1,6 @@
 package org.sid.bankaccountservice.controllers;
 
+import org.sid.bankaccountservice.dtos.AccountStatementDataDTO;
 import org.sid.bankaccountservice.dtos.BankAccountRequestDTO;
 import org.sid.bankaccountservice.dtos.BankAccountResponseDTO;
 import org.sid.bankaccountservice.services.BankAccountService;
@@ -18,6 +19,12 @@ public class BankAccountRestController {
     @GetMapping("/bankAccounts")
     public List<BankAccountResponseDTO> showBankAccounts(){
         return bankAccountService.showBankAccounts();
+    }
+
+    //comptes ayant au moins une operation sur le mois demande, pour la generation des releves (statement-service)
+    @GetMapping("/bankAccounts/statement-data")
+    public List<AccountStatementDataDTO> getStatementData(@RequestParam String month){
+        return bankAccountService.getStatementData(month);
     }
 
     @GetMapping("/bankAccounts/{id}")

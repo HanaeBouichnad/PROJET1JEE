@@ -76,3 +76,8 @@ Content-Type: application/json
 Accept: application/json, text/event-stream
 
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}
+
+
+### 14. Comptes et operations de novembre (pour les releves) : 200
+GET http://localhost:8082/bankAccounts/statement-data?month=2026-11
+Authorization: Bearer {{tokenConseiller}}
