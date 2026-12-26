@@ -1,0 +1,7 @@
+### 1. Statistiques des 60 dernieres minutes (conseiller) : 200
+GET http://localhost:8085/analytics/operations?minutes=180
+Authorization: Bearer {{tokenConseiller}}
+
+### 2. Un client n'a pas acces : 403
+GET http://localhost:8085/analytics/operations
+Authorization: Bearer {{tokenClient1}}
