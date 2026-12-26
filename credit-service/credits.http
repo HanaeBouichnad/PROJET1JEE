@@ -1,0 +1,113 @@
+### 1. Sans token : 401
+GET http://localhost:8084/credits
+
+### 2. client1 depose une demande : 200
+POST http://localhost:8084/credits
+Authorization: Bearer {{tokenClient1}}
+Content-Type: application/json
+
+{
+  "amount": 50000,
+  "durationMonths": 24
+}
+
+> {% client.global.set("ref", response.body.reference); %}
+
+### 3. client1 consulte sa demande : 200
+GET http://localhost:8084/credits/{{ref}}
+Authorization: Bearer {{tokenClient1}}
+
+### 4. client2 consulte la demande de client1 : 403
+GET http://localhost:8084/credits/{{ref}}
+Authorization: Bearer {{tokenClient2}}
+
+### 5. client1 essaie d'accepter sa demande : 403
+PUT http://localhost:8084/credits/{{ref}}/accept
+Authorization: Bearer {{tokenClient1}}
+Content-Type: application/json
+
+{
+  "reason": "Je m'accepte moi-meme"
+}
+
+### 6. Le conseiller voit toutes les demandes : 200
+GET http://localhost:8084/credits
+Authorization: Bearer {{tokenConseiller}}
+
+### 7. Le conseiller accepte : 200
+PUT http://localhost:8084/credits/{{ref}}/accept
+Authorization: Bearer {{tokenConseiller}}
+Content-Type: application/json
+
+{
+  "reason": "Revenus suffisants"
+}
+
+### 8. Le conseiller change d'avis : 409
+PUT http://localhost:8084/credits/{{ref}}/reject
+Authorization: Bearer {{tokenConseiller}}
+Content-Type: application/json
+
+{
+  "reason": "Changement d'avis"
+}
+
+### 9. Montant negatif : 400
+POST http://localhost:8084/credits
+Authorization: Bearer {{tokenClient1}}
+Content-Type: application/json
+
+{
+  "amount": -100,
+  "durationMonths": 24
+}
+
+### 10. Demandes de client1 via la Gateway : 200
+GET http://localhost:8888/CREDIT-SERVICE/credits/mine
+Authorization: Bearer {{tokenClient1}}
+
+### 11. Statistiques (conseiller) : 200
+GET http://localhost:8084/credits/stats
+Authorization: Bearer {{tokenConseiller}}
+
+### 12. Statistiques sur une periode : 200
+GET http://localhost:8084/credits/stats?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{tokenConseiller}}
+
+### 13. Un client essaie d'acceder au tableau de bord : 403
+GET http://localhost:8084/credits/stats
+Authorization: Bearer {{tokenClient1}}
+
+### 14. client1 genere un code de liaison Telegram : 200
+POST http://localhost:8084/telegram/link-code
+Authorization: Bearer {{tokenClient1}}
+
+### 15. Statut de liaison de client1 : linked = false
+GET http://localhost:8084/telegram/status
+Authorization: Bearer {{tokenClient1}}
+
+### 16. MCP sans cle : 401
+POST http://localhost:8084/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}
+
+### 17. MCP avec la cle : 200
+POST http://localhost:8084/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+X-Mcp-Key: ebank-mcp-dev-key
+
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}
+
+> {% client.global.set("mcpSession", response.headers.valueOf("Mcp-Session-Id")); %}
+
+### 18. Liste des outils MCP : 200
+POST http://localhost:8084/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+X-Mcp-Key: ebank-mcp-dev-key
+Mcp-Session-Id: {{mcpSession}}
+
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
