@@ -1,0 +1,53 @@
+### 1. Sans token : 401
+GET http://localhost:8086/statements/mine
+
+### 2. Le conseiller lance la generation pour un mois donne : 200
+POST http://localhost:8086/statements/generate?month=2026-11
+Authorization: Bearer {{tokenConseiller}}
+
+### 3. client1 consulte ses releves : 200
+GET http://localhost:8086/statements/mine
+Authorization: Bearer {{tokenClient1}}
+
+> {% client.global.set("statementId", response.body[0].id); %}
+
+### 4. client1 consulte le detail d'un de ses releves : 200
+GET http://localhost:8086/statements/{{statementId}}
+Authorization: Bearer {{tokenClient1}}
+
+### 5. client2 consulte un releve de client1 : 403
+GET http://localhost:8086/statements/{{statementId}}
+Authorization: Bearer {{tokenClient2}}
+
+### 6. client2 voit ses propres releves : 200
+GET http://localhost:8086/statements/mine
+Authorization: Bearer {{tokenClient2}}
+
+### 7. Un client essaie de lancer la generation : 403
+POST http://localhost:8086/statements/generate?month=2026-11
+Authorization: Bearer {{tokenClient1}}
+
+### 8. Le conseiller voit tous les releves : 200
+GET http://localhost:8086/statements
+Authorization: Bearer {{tokenConseiller}}
+
+### 9. Relance du job pour le meme mois : 200
+POST http://localhost:8086/statements/generate?month=2026-11
+Authorization: Bearer {{tokenConseiller}}
+
+### 10. Toujours un seul releve par compte pour ce mois (pas de doublon) : 200
+# Comparer le nombre de releves renvoyes ici avec celui obtenu a l'etape 8 : il doit etre identique
+GET http://localhost:8086/statements
+Authorization: Bearer {{tokenConseiller}}
+
+### 11. Format de mois invalide : 400
+POST http://localhost:8086/statements/generate?month=novembre-2026
+Authorization: Bearer {{tokenConseiller}}
+
+### 12. Telechargement du PDF par le proprietaire : 200 (application/pdf)
+GET http://localhost:8086/statements/{{statementId}}/pdf
+Authorization: Bearer {{tokenClient1}}
+
+### 13. Releves via la Gateway : 200
+GET http://localhost:8888/STATEMENT-SERVICE/statements/mine
+Authorization: Bearer {{tokenClient1}}
