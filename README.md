@@ -8,7 +8,8 @@ Cette V2 étend le Projet 1 avec :
 - la **publication d'événements Kafka** à chaque opération sur un compte, et un micro-service **Kafka Streams** qui calcule des statistiques en temps réel ;
 - la **sécurité Keycloak** (connexion OIDC côté Angular, APIs protégées par OAuth2, rôles `CLIENT` et `CONSEILLER`) ;
 - un **tableau de bord conseiller** (indicateurs des demandes et opérations en temps réel) ;
-- une **configuration centralisée** (Config Service).
+- une **configuration centralisée** (Config Service) ;
+- la **génération mensuelle des relevés bancaires avec Spring Batch** (micro-service `statement-service`), consultables et téléchargeables (PDF) depuis Angular.
 
 **Extension choisie** : le suivi des demandes de crédit via Telegram.
 
@@ -52,6 +53,29 @@ Réalisé par **Hanae Bouichnad**, dans le cadre du module JEE.
                        jetons JWT     -> verifies aupres de KEYCLOAK
 ```
 
+Le **Service Relevés** est un micro-service separe, avec sa propre base ("BD Releves"), planifie chaque mois et accessible via la Gateway comme les autres :
+
+```
+                                         planification mensuelle
+                                         (@Scheduled, 1er du mois, releve du mois precedent)
+                                                   |
+                                                   v
+  GATEWAY-SERVICE :8888 -------------------> +------------------------+
+  (jeton CLIENT/CONSEILLER)                  |  STATEMENT-SERVICE     | :8086
+                                              |  Spring Batch          |
+                                              |  (reader / processor / |
+                                              |   writer)              |
+                                              |  BD Releves (H2)       |
+                                              +------------------------+
+                                                   |
+                                                   | Lecture des operations (OpenFeign)
+                                                   | jeton client_credentials (Keycloak,
+                                                   | service account du client statement-service)
+                                                   v
+                                         BANK-ACCOUNT-SERVICE :8082
+                                         (+ CUSTOMER-SERVICE pour le username du proprietaire)
+```
+
 | Service | Port | Rôle |
 |---|---|---|
 | **discovery-service** | 8761 | Annuaire Eureka : chaque service s'y inscrit avec son nom |
@@ -62,6 +86,7 @@ Réalisé par **Hanae Bouichnad**, dans le cadre du module JEE.
 | **chatbot-service** | 8083 | Agent IA (Spring AI + Groq) : assistant du front Angular et bot Telegram, client MCP |
 | **credit-service** | 8084 | Demandes de crédit, liaison des comptes Telegram, outils MCP |
 | **analytics-service** | 8085 | Statistiques des opérations en temps réel (Kafka Streams) |
+| **statement-service** | 8086 | Génération mensuelle des relevés bancaires (Spring Batch), consultation et PDF |
 | **Keycloak** | 8180 | Authentification et rôles |
 | **Kafka** | 9092 | Bus d'événements (Docker) |
 | **angular-front** | 4200 | Interface web : client et conseiller |
@@ -88,6 +113,7 @@ Les deux canaux arrivent dans **le même micro-service** (`credit-service`), qui
 - **OpenFeign** (communication entre services), **Resilience4J** (Circuit Breaker)
 - **Spring Security OAuth2 Resource Server**, **Keycloak**
 - **Spring Cloud Stream**, **Kafka**, **Kafka Streams**, **Docker**
+- **Spring Batch** (génération mensuelle des relevés), **OpenPDF** (relevés au format PDF)
 - **Spring AI** avec **Groq** (modèle `qwen/qwen3.8-27b`, API compatible OpenAI), **MCP** (Model Context Protocol)
 - **Telegram Bots**
 - **Springdoc OpenAPI** (Swagger UI)
@@ -109,7 +135,8 @@ dtos          -> données échangées avec le client (Request / Response)
 mappers       -> conversion Entité <-> DTO
 security      -> SecurityConfig, JwtAuthConverter, McpKeyFilter
 events        -> événements Kafka (bank-account-service, analytics-service)
-feign         -> client OpenFeign (bank-account-service)
+feign         -> client OpenFeign (bank-account-service, statement-service)
+batch         -> Reader / Processor / Writer / Job / planification (statement-service)
 ```
 
 ---
@@ -209,6 +236,7 @@ Le reste est dans le dossier **`ebank-config`** :
 | `bank-account-service.properties` | base H2, serveur MCP, Kafka |
 | `credit-service.properties` | base H2, serveur MCP |
 | `analytics-service.properties` | Kafka Streams |
+| `statement-service.properties` | base H2, Spring Batch, client OAuth2 `client_credentials` |
 | `chatbot-service.properties` | Groq, clients MCP, Telegram |
 | `gateway-service.yml` | CORS |
 
@@ -274,6 +302,10 @@ Le jeton est propagé par OpenFeign (`FeignTokenInterceptor`) quand Bank-Account
 Les endpoints `/mcp` sont appelés de service à service par le chatbot, sans utilisateur connecté. Ils sont protégés par une **clé partagée** : le chatbot l'envoie dans l'en-tête `X-Mcp-Key`, et un filtre (`McpKeyFilter`) refuse tout appel sans la bonne clé.
 
 <a href="screenShots/customerScreens/3-mcp-sans-cle-401.png"><img src="screenShots/customerScreens/3-mcp-sans-cle-401.png" alt="MCP sans clé" width="600"></a>
+
+### Jeton de service pour le job Spring Batch (client_credentials)
+
+`statement-service` est lui aussi appelé sans utilisateur connecté (job planifié). Plutôt qu'une clé partagée, il utilise un **client Keycloak confidentiel** (`statement-service`) avec un **compte de service** portant le rôle `CONSEILLER` : le job obtient lui-même un jeton via le flux OAuth2 **client_credentials**, propagé avec OpenFeign vers `bank-account-service` et `customer-service`. Les étapes de création de ce client sont détaillées dans la section [Lancer le projet](#lancer-le-projet).
 
 ---
 
@@ -472,6 +504,88 @@ L'assistant continue de fonctionner avec la protection des endpoints MCP (le cha
 
 ---
 
+## 11. Service Relevés (Spring Batch)
+
+`statement-service` (port `8086`) génère, pour chaque mois demandé, un **relevé par compte ayant enregistré au moins une opération** sur la période : les opérations du mois, le solde d'ouverture, le solde de clôture, et les totaux des débits et des crédits.
+
+### Le job `monthlyStatementJob`
+
+Le job prend un paramètre `month` (`yyyy-MM`) et s'exécute en trois étapes (package `batch`) :
+
+| Étape | Rôle |
+|---|---|
+| **Reader** (`StatementItemReader`) | appelle `bank-account-service` (`GET /bankAccounts/statement-data?month=`) pour récupérer les comptes ayant au moins une opération sur le mois, avec leur solde actuel et leurs opérations du mois |
+| **Processor** (`StatementItemProcessor`) | pour chaque compte, appelle `GET /operations/after` (opérations survenues après la fin du mois) pour calculer le **solde de clôture** (`solde actuel - effet net des opérations postérieures`), puis le **solde d'ouverture** (`solde de clôture - effet net des opérations du mois`), les totaux débit/crédit, et résout le `username` du propriétaire auprès de `customer-service` |
+| **Writer** (`StatementItemWriter`) | enregistre le relevé de façon **idempotente** |
+
+**Unicité et relance du job** : chaque relevé est unique par `(accountId, statementMonth)` (contrainte SQL). Si le job est relancé pour un mois déjà traité, le Writer **met à jour** le relevé existant (champs + lignes, `orphanRemoval`) au lieu d'en créer un second — un `delete` suivi d'un `save` dans la même transaction violerait la contrainte unique, car Hibernate exécute les `INSERT` avant les `DELETE`. Le job lui-même reste relançable pour le même mois grâce à un paramètre `run.id` (horodatage) ajouté à chaque lancement : chaque exécution devient une nouvelle instance de job pour Spring Batch, qui sinon refuserait de relancer une instance déjà terminée (`JobInstanceAlreadyCompleteException`).
+
+Le job est lancé via `JobOperator` (Spring Batch 6 / Spring Boot 4), jamais automatiquement au démarrage (`spring.batch.job.enabled=false`) : seulement par l'endpoint du conseiller ou par la planification mensuelle (`@Scheduled`, le 1er de chaque mois, pour le mois précédent).
+
+### Génération sans utilisateur connecté (OAuth2 client_credentials)
+
+Le job tourne sans session Angular : pour appeler `bank-account-service` et `customer-service`, `statement-service` obtient lui-même un jeton via le flux **client_credentials** auprès de Keycloak (client confidentiel `statement-service`, avec un compte de service portant le rôle `CONSEILLER`), puis le propage avec OpenFeign (`ServiceTokenInterceptor`), de la même façon que `bank-account-service` propage le jeton de l'utilisateur vers `customer-service`.
+
+Si `customer-service` est indisponible au moment du job, le relevé est tout de même enregistré, mais sans `username` (le `CircuitBreaker` bascule sur une valeur par défaut) ; un message est journalisé pour le signaler, et le relevé ne sera visible que par le conseiller.
+
+### Consultation et téléchargement
+
+| Méthode | Endpoint | Rôle | Description |
+|---|---|---|---|
+| `POST` | `/statements/generate?month=yyyy-MM` | `CONSEILLER` | lance le job (démonstration) |
+| `GET` | `/statements/mine` | `CLIENT` | mes relevés |
+| `GET` | `/statements/{id}` | `CLIENT` (le sien) ou `CONSEILLER` | détail avec les opérations, sinon `403` |
+| `GET` | `/statements/{id}/pdf` | idem | téléchargement du relevé au format PDF (OpenPDF) |
+| `GET` | `/statements` | `CONSEILLER` | tous les relevés |
+
+Un client ne voit que ses propres relevés : chaque relevé stocke le `username` Keycloak du propriétaire du compte, résolu via le champ `username` ajouté à `Customer` (`customer-service`), renseigné pour `client1` et `client2` dans le `CommandLineRunner`.
+
+### Données fictives et vérification à la main
+
+Dans `bank-account-service`, chaque compte de démonstration part d'un solde fixe de **5000,00 €** (avant toute opération), puis reçoit les opérations fixes et datées suivantes :
+
+| Mois | Opérations | Effet net |
+|---|---|---|
+| M-2 (il y a deux mois) | `CREDIT` 800,00 € (jour 5), `DEBIT` 300,00 € (jour 20) | +500,00 € |
+| M-1 (le mois dernier) | `CREDIT` 500,00 € (jour 3), `DEBIT` 150,00 € (jour 18), `CREDIT` 200,00 € (jour 25) | +550,00 € |
+
+Ces montants étant identiques pour tous les comptes, **n'importe quel relevé de `client1` ou `client2`** peut être vérifié avec les mêmes chiffres :
+
+| Relevé | Ouverture | Total débits | Total crédits | Clôture |
+|---|---|---|---|---|
+| **M-2** | 5000,00 € | 300,00 € | 800,00 € | 5500,00 € |
+| **M-1** | 5500,00 € | 150,00 € | 700,00 € | 6050,00 € |
+
+Le solde de clôture de M-1 (`6050,00 €`) correspond au solde actuel du compte, puisqu'aucune opération n'est postérieure au mois dernier.
+
+### Démonstration
+
+Le conseiller génère les relevés de novembre :
+
+<a href="screenShots/statementScreens/1-generation.png"><img src="screenShots/statementScreens/1-generation.png" alt="Génération" width="600"></a>
+
+En relançant la génération pour le même mois, il y a toujours un seul relevé par compte : seule la date de génération change.
+
+Chaque client ne voit que ses propres relevés :
+
+<a href="screenShots/statementScreens/2-mes-releves-client1.png"><img src="screenShots/statementScreens/2-mes-releves-client1.png" alt="Relevés de client1" width="600"></a>
+
+<a href="screenShots/statementScreens/3-mes-releves-client2.png"><img src="screenShots/statementScreens/3-mes-releves-client2.png" alt="Relevés de client2" width="600"></a>
+
+Détail d'un relevé (5 500 + 700 - 150 = 6 050) et relevé au format PDF :
+
+<a href="screenShots/statementScreens/4-detail-releve.png"><img src="screenShots/statementScreens/4-detail-releve.png" alt="Détail" width="600"></a>
+
+<a href="screenShots/statementScreens/5-pdf.png"><img src="screenShots/statementScreens/5-pdf.png" alt="PDF" width="600"></a>
+
+Un client ne peut ni lire le relevé d'un autre client, ni lancer la génération : `403`
+
+<a href="screenShots/statementScreens/6-autre-client-403.png"><img src="screenShots/statementScreens/6-autre-client-403.png" alt="Autre client 403" width="600"></a>
+
+<a href="screenShots/statementScreens/7-client-generation-403.png"><img src="screenShots/statementScreens/7-client-generation-403.png" alt="Client génération 403" width="600"></a>
+
+---
+
 ## Lancer le projet
 
 ### Prérequis
@@ -480,13 +594,14 @@ JDK 17, Maven, Node.js et Angular CLI, Docker Desktop, Keycloak 26.
 
 ### Variables d'environnement
 
-Les clés ne sont pas dans le code. Avant de lancer `chatbot-service`, définir :
+Les clés ne sont pas dans le code. Avant de lancer les services, définir dans leur configuration de lancement :
 
 | Variable | Description |
 |---|---|
 | `GROQ_API_KEY` | clé de l'API Groq (https://console.groq.com) |
 | `TELEGRAM_BOT_TOKEN` | token du bot Telegram (BotFather) |
 | `MCP_INTERNAL_KEY` | facultative : clé partagée des endpoints MCP (par défaut `ebank-mcp-dev-key`) |
+| `STATEMENT_SERVICE_CLIENT_SECRET` | secret du client Keycloak confidentiel `statement-service` (voir ci-dessous), à définir avant de lancer `statement-service` |
 
 ### Keycloak
 
@@ -500,7 +615,12 @@ Dans la console d'administration (http://localhost:8180), créer :
 1. le realm **`ebank-realm`** ;
 2. le client **`ebank-angular`** : public, *Standard flow* et *Direct access grants*, PKCE `S256`, *Valid redirect URIs* `http://localhost:4200/*`, *Web origins* `http://localhost:4200` ;
 3. les rôles de realm **`CLIENT`** et **`CONSEILLER`** ;
-4. les utilisateurs ci-dessous, avec leur mot de passe (non temporaire) et leur rôle.
+4. les utilisateurs ci-dessous, avec leur mot de passe (non temporaire) et leur rôle ;
+5. le client **`statement-service`** (service de relevés, sans utilisateur connecté) :
+   - **Clients → Create client**, *Client ID* = `statement-service`, type OpenID Connect → *Next* ;
+   - **Capability config** : *Client authentication* = **ON** (confidentiel), décocher *Standard flow* et *Direct access grants*, cocher **Service accounts roles** → *Save* ;
+   - onglet **Credentials** : copier le *Client secret* → variable d'environnement `STATEMENT_SERVICE_CLIENT_SECRET` ;
+   - onglet **Service accounts roles** : *Assign role* → *Filter by realm roles* → sélectionner **CONSEILLER** → *Assign*.
 
 ### Comptes de démonstration
 
@@ -510,15 +630,15 @@ Dans la console d'administration (http://localhost:8180), créer :
 | `client2` | `1212` | `CLIENT` |
 | `conseiller1` | `1212` | `CONSEILLER` |
 
-Les bases H2 sont en mémoire : au démarrage, chaque client reçoit trois demandes de démonstration (une acceptée, une refusée, une en attente).
+Les bases H2 sont en mémoire : au démarrage, chaque client reçoit trois demandes de démonstration (une acceptée, une refusée, une en attente). Côté `customer-service`, `client1` et `client2` sont liés aux clients `Hanae` et `Mehdi` (champ `username`) ; `Ibtissam` n'est liée à aucun utilisateur Keycloak. Côté `bank-account-service`, chaque compte part d'un solde fixe de `5000 €` et reçoit des opérations datées et fixes sur les deux mois précédents (voir la section 11, Service Relevés).
 
 ### Ordre de démarrage
 
 1. Kafka : `docker compose up -d`
 2. `discovery-service`
 3. `config-service`
-4. Keycloak
-5. `customer-service`, `bank-account-service`, `credit-service`, `analytics-service`
+4. Keycloak (puis créer le client `statement-service` et récupérer son secret, voir ci-dessus)
+5. `customer-service`, `bank-account-service`, `credit-service`, `analytics-service`, `statement-service` (avec `STATEMENT_SERVICE_CLIENT_SECRET` défini)
 6. `gateway-service`
 7. `angular-front` :
 
@@ -540,6 +660,7 @@ ng serve
 | http://localhost:8180 | Console Keycloak |
 | http://localhost:8888/CREDIT-SERVICE/credits/mine | Mes demandes via la Gateway (jeton requis) |
 | http://localhost:8083/swagger-ui.html | Swagger du chatbot |
+| http://localhost:8888/STATEMENT-SERVICE/statements/mine | Mes relevés via la Gateway (jeton requis) |
 
 ### Fichiers de test
 
@@ -549,6 +670,7 @@ ng serve
 | `credit-service/credits.http` | dépôt, décisions, contrôles d'accès (401, 403, 409, 400), statistiques, MCP |
 | `bank-account-service/operations.http` | versement, retrait, solde insuffisant, MCP sans clé |
 | `analytics-service/analytics.http` | statistiques des opérations |
+| `statement-service/statements.http` | génération par le conseiller, accès client, contrôles d'accès (401, 403, 400), relance du même mois sans doublon, téléchargement PDF |
 
 ---
 
@@ -561,3 +683,7 @@ ng serve
 5. L'API refuse qu'un autre client consulte la demande (`403`), qu'un client accède au tableau de bord (`403`) ou prenne une décision (`403`).
 6. Un dépôt Telegram interrompu (réponse **non**) ne crée aucune demande.
 7. Extension : « mes demandes » dans Telegram affiche les demandes du client et leur statut.
+8. **`conseiller1`** choisit le mois précédent dans l'espace *Relevés* et lance la génération (`monthlyStatementJob`).
+9. **`client1`** ouvre *Mes relevés* : le relevé d'un de ses comptes affiche une ouverture de `5500,00 €`, des débits de `150,00 €`, des crédits de `700,00 €` et une clôture de `6050,00 €` (voir le calcul détaillé dans la section Service Relevés) ; il télécharge le PDF.
+10. L'API refuse qu'un autre client consulte ce relevé (`403`) et qu'un client lance la génération (`403`).
+11. **`conseiller1`** relance la génération pour le même mois : le nombre de relevés dans `GET /statements` ne change pas (aucun doublon, les relevés existants sont mis à jour).
