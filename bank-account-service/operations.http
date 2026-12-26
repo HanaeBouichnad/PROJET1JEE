@@ -1,0 +1,78 @@
+### 1. Sans token : 401
+GET http://localhost:8082/bankAccounts
+
+### 2. client1 n'a pas le droit : 403
+GET http://localhost:8082/bankAccounts
+Authorization: Bearer {{tokenClient1}}
+
+### 3. Le conseiller voit les comptes : 200
+GET http://localhost:8082/bankAccounts
+Authorization: Bearer {{tokenConseiller}}
+
+> {% client.global.set("accountId", response.body[0].id); %}
+
+### 4. Detail d'un compte avec son proprietaire : 200
+GET http://localhost:8082/bankAccounts/{{accountId}}
+Authorization: Bearer {{tokenConseiller}}
+
+### 5. Versement de 1000 : 200
+POST http://localhost:8082/operations
+Authorization: Bearer {{tokenConseiller}}
+Content-Type: application/json
+
+{
+  "accountId": "{{accountId}}",
+  "type": "CREDIT",
+  "amount": 1000
+}
+
+### 6. Retrait de 200 : 200
+POST http://localhost:8082/operations
+Authorization: Bearer {{tokenConseiller}}
+Content-Type: application/json
+
+{
+  "accountId": "{{accountId}}",
+  "type": "DEBIT",
+  "amount": 200
+}
+
+### 7. Retrait trop grand : 400
+POST http://localhost:8082/operations
+Authorization: Bearer {{tokenConseiller}}
+Content-Type: application/json
+
+{
+  "accountId": "{{accountId}}",
+  "type": "DEBIT",
+  "amount": 9999999
+}
+
+### 8. Operations du compte : 200
+GET http://localhost:8082/operations?accountId={{accountId}}
+Authorization: Bearer {{tokenConseiller}}
+
+### 9. Les clients sans token : 401
+GET http://localhost:8081/customers
+
+### 10. Les clients avec le conseiller : 200
+GET http://localhost:8081/customers
+Authorization: Bearer {{tokenConseiller}}
+
+### 11. Comptes via la Gateway avec le conseiller : 200
+GET http://localhost:8888/BANK-ACCOUNT-SERVICE/bankAccounts
+Authorization: Bearer {{tokenConseiller}}
+
+### 12. MCP de customer-service sans cle : 401
+POST http://localhost:8081/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}
+
+### 13. MCP de bank-account-service sans cle : 401
+POST http://localhost:8082/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}
