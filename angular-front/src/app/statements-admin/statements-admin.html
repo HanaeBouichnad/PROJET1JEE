@@ -1,0 +1,68 @@
+<div class="container py-4">
+  <h2 class="mb-1">Relevés</h2>
+  <p class="text-muted mb-4">Génération mensuelle des relevés bancaires (Spring Batch)</p>
+
+  @if (message()) {
+    <div class="alert alert-success"><i class="bi bi-check-circle me-1"></i>{{ message() }}</div>
+  }
+  @if (error()) {
+    <div class="alert alert-danger"><i class="bi bi-exclamation-triangle me-1"></i>{{ error() }}</div>
+  }
+
+  <div class="card shadow-sm mb-4">
+    <div class="card-body d-flex flex-wrap align-items-end gap-3">
+      <div>
+        <label class="form-label" for="month">Mois à générer</label>
+        <input id="month" type="month" class="form-control" name="month" [(ngModel)]="month">
+      </div>
+      <button class="btn btn-primary" (click)="generate()" [disabled]="generating()">
+        <i class="bi bi-gear me-1"></i>{{ generating() ? 'Génération...' : 'Générer les relevés' }}
+      </button>
+    </div>
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="card-body">
+      @if (statements().length === 0) {
+        <p class="text-muted mb-0">Aucun relevé.</p>
+      } @else {
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead>
+            <tr>
+              <th>Mois</th>
+              <th>Compte</th>
+              <th>Client</th>
+              <th class="text-end">Ouverture</th>
+              <th class="text-end">Débits</th>
+              <th class="text-end">Crédits</th>
+              <th class="text-end">Clôture</th>
+              <th>Généré le</th>
+              <th></th>
+            </tr>
+            </thead>
+            <tbody>
+              @for (statement of statements(); track statement.id) {
+                <tr>
+                  <td>{{ statement.month }}</td>
+                  <td class="font-monospace">{{ statement.accountId.substring(0, 8) }}…</td>
+                  <td>{{ statement.username ?? '-' }}</td>
+                  <td class="text-end">{{ statement.openingBalance | number:'1.2-2':'fr' }} €</td>
+                  <td class="text-end">{{ statement.totalDebit | number:'1.2-2':'fr' }} €</td>
+                  <td class="text-end">{{ statement.totalCredit | number:'1.2-2':'fr' }} €</td>
+                  <td class="text-end">{{ statement.closingBalance | number:'1.2-2':'fr' }} €</td>
+                  <td>{{ statement.generatedAt | date:'dd/MM/yyyy HH:mm':'':'fr' }}</td>
+                  <td>
+                    <button class="btn btn-sm btn-outline-secondary" (click)="download(statement)">
+                      <i class="bi bi-download me-1"></i>PDF
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+  </div>
+</div>
