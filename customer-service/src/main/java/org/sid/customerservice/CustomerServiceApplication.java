@@ -20,13 +20,18 @@ public class CustomerServiceApplication {
     @Bean
     CommandLineRunner commandLineRunner(CustomerService customerService) {
         return args -> {
-            List<String> names = List.of("Hanae", "Mehdi", "Ibtissam");
-            names.forEach(name -> {
-                customerService.addCustomer(CustomerRequestDTO.builder()
-                        .name(name)
-                        .email(name + "@gmail.com")
-                        .build());
-            });
+            //username = identifiant Keycloak du client, pour relier ses releves (Ibtissam n'est pas liee)
+            record SeedCustomer(String name, String username) {}
+            List<SeedCustomer> seeds = List.of(
+                    new SeedCustomer("Hanae", "client1"),
+                    new SeedCustomer("Mehdi", "client2"),
+                    new SeedCustomer("Ibtissam", null)
+            );
+            seeds.forEach(seed -> customerService.addCustomer(CustomerRequestDTO.builder()
+                    .name(seed.name())
+                    .email(seed.name() + "@gmail.com")
+                    .username(seed.username())
+                    .build()));
         };
     }
 }

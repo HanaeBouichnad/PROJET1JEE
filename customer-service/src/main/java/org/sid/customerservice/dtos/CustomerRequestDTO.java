@@ -9,4 +9,5 @@ import lombok.NoArgsConstructor;
 public class CustomerRequestDTO {
     private String name;
     private String email;
+    private String username;
 }

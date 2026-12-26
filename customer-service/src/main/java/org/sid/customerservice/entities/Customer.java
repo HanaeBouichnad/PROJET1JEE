@@ -16,4 +16,5 @@ public class Customer {
     private Long id;
     private String name;
     private String email;
+    private String username; //identifiant Keycloak du client, s'il est lie
 }
