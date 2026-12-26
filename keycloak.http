@@ -1,0 +1,23 @@
+### 1. Token de client1
+POST http://localhost:8180/realms/ebank-realm/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=ebank-angular&username=client1&password=1212
+
+> {% client.global.set("tokenClient1", response.body.access_token); %}
+
+### 2. Token de client2
+POST http://localhost:8180/realms/ebank-realm/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=ebank-angular&username=client2&password=1212
+
+> {% client.global.set("tokenClient2", response.body.access_token); %}
+
+### 3. Token de conseiller1
+POST http://localhost:8180/realms/ebank-realm/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=ebank-angular&username=conseiller1&password=1212
+
+> {% client.global.set("tokenConseiller", response.body.access_token); %}
