@@ -1,0 +1,141 @@
+<div class="container py-4">
+  <h2 class="mb-1">Tableau de bord</h2>
+  <p class="text-muted mb-4">Demandes de crédit des deux canaux (Angular et Telegram)</p>
+
+  <div class="card shadow-sm mb-4">
+    <div class="card-body">
+      <form (ngSubmit)="loadStats()" class="row g-3 align-items-end">
+        <div class="col-md-4">
+          <label class="form-label" for="from">Déposées du</label>
+          <input id="from" type="date" class="form-control" name="from" [(ngModel)]="from">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label" for="to">au</label>
+          <input id="to" type="date" class="form-control" name="to" [(ngModel)]="to">
+        </div>
+        <div class="col-md-4 d-flex gap-2">
+          <button type="submit" class="btn btn-primary flex-fill">
+            <i class="bi bi-funnel me-1"></i>Filtrer
+          </button>
+          <button type="button" class="btn btn-outline-secondary flex-fill" (click)="reset()">Réinitialiser</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  @if (error()) {
+    <div class="alert alert-danger"><i class="bi bi-exclamation-triangle me-1"></i>{{ error() }}</div>
+  }
+
+  @if (stats(); as s) {
+    <div class="row g-3">
+      <div class="col-md-3">
+        <div class="card shadow-sm border-warning h-100">
+          <div class="card-body text-center">
+            <div class="text-muted">En attente</div>
+            <div class="display-5 fw-bold text-warning">{{ s.pending }}</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-3">
+        <div class="card shadow-sm border-success h-100">
+          <div class="card-body text-center">
+            <div class="text-muted">Acceptées</div>
+            <div class="display-5 fw-bold text-success">{{ s.accepted }}</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-3">
+        <div class="card shadow-sm border-danger h-100">
+          <div class="card-body text-center">
+            <div class="text-muted">Refusées</div>
+            <div class="display-5 fw-bold text-danger">{{ s.rejected }}</div>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-3">
+        <div class="card shadow-sm border-primary h-100">
+          <div class="card-body text-center">
+            <div class="text-muted">Délai moyen de décision</div>
+            <div class="display-6 fw-bold text-primary">{{ formatDelay(s.averageDecisionMinutes) }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+  <div class="d-flex justify-content-between align-items-end mt-5 mb-3">
+    <div>
+      <h4 class="mb-1">Opérations bancaires en temps réel</h4>
+      <p class="text-muted mb-0">Calculées par Kafka Streams, par compte et par minute (60 dernières minutes)</p>
+    </div>
+    @if (lastUpdate()) {
+      <small class="text-muted">
+        <i class="bi bi-arrow-repeat me-1"></i>Mis à jour à {{ lastUpdate() | date:'HH:mm:ss' }}
+      </small>
+    }
+  </div>
+
+  @if (operationsError()) {
+    <div class="alert alert-danger"><i class="bi bi-exclamation-triangle me-1"></i>{{ operationsError() }}</div>
+  }
+
+  <div class="row g-3 mb-3">
+    <div class="col-md-4">
+      <div class="card shadow-sm h-100">
+        <div class="card-body text-center">
+          <div class="text-muted">Opérations</div>
+          <div class="display-6 fw-bold">{{ totals().count }}</div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card shadow-sm h-100">
+        <div class="card-body text-center">
+          <div class="text-muted">Total des débits</div>
+          <div class="display-6 fw-bold text-danger">{{ totals().debit | number:'1.2-2':'fr' }} €</div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card shadow-sm h-100">
+        <div class="card-body text-center">
+          <div class="text-muted">Total des crédits</div>
+          <div class="display-6 fw-bold text-success">{{ totals().credit | number:'1.2-2':'fr' }} €</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="card-body">
+      @if (operationsStats().length === 0) {
+        <p class="text-muted mb-0">Aucune opération dans les 60 dernières minutes.</p>
+      } @else {
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead>
+            <tr>
+              <th>Période</th>
+              <th>Compte</th>
+              <th class="text-end">Opérations</th>
+              <th class="text-end">Débits</th>
+              <th class="text-end">Crédits</th>
+            </tr>
+            </thead>
+            <tbody>
+              @for (row of operationsStats(); track row.accountId + row.windowStart) {
+                <tr>
+                  <td>{{ row.windowStart | date:'HH:mm' }} - {{ row.windowEnd | date:'HH:mm' }}</td>
+                  <td class="font-monospace small">{{ row.accountId }}</td>
+                  <td class="text-end">{{ row.count }}</td>
+                  <td class="text-end text-danger">{{ row.totalDebit | number:'1.2-2':'fr' }} €</td>
+                  <td class="text-end text-success">{{ row.totalCredit | number:'1.2-2':'fr' }} €</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+  </div>
+</div>
